@@ -1,0 +1,4 @@
+# CPU-only pytorch, remove this to run on a machine with GPUs
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch
+numpy
