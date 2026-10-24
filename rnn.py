@@ -21,7 +21,7 @@ HIDDEN_DIM = 200
 NUM_LAYERS = 1
 BATCH_SIZE = 20 # see batchify, parallelizes training 
 SEQ_LEN = 35  # how many time steps we backprop through before cutting the graph (truncated BPTT)
-LR = 30  # regular SGD, no need for that fancy adam thing, stick between 1-20 or 30 for a little recklessly fast
+LR = .2  # regular SGD, no need for that fancy adam thing, stick between 1-20 or 30 for a little recklessly fast
 CLIP = 0.25  # max gradient norm; vanilla RNNs are prone to exploding gradients. With SGD the biggest
              # possible step is LR * CLIP, so lower CLIP if you raise LR
 TARGET_LOSS = 0.01  # stop once validation loss (avg nats per token, = ln(valid ppl)) drops below this
