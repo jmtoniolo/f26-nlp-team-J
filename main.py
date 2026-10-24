@@ -1,3 +1,8 @@
+"""
+JMT
+Usage:
+python3 ./main.py
+"""
 import torch
 
 import os
@@ -9,6 +14,7 @@ import urllib.request
 DATA_URL = "https://raw.githubusercontent.com/wojzaremba/lstm/master/data/"
 DATA_DIR = os.path.join(os.path.dirname(__file__), "data") # cwd + 'data' *don't put this in git
 SPLITS = ["train", "valid", "test"]
+TOKEN_SEED = 2049 # Arbitrarily chosen; shuffles token IDs. Never change it, every team member's IDs depend on it
 
 # Unknown, Start-of-Sentence, End-of-Sentence
 UNK = "<unk>"
@@ -42,7 +48,7 @@ def build_token_dict(sentences):
     Builds a dictionary that makes any word we know (anything in our training vocab)
     to a unique token ID.
 
-    NOTES: Note the seed is hardcoded here so any user running this lib 
+    NOTES: The shuffle uses the fixed TOKEN_SEED so any user running this lib
            gets the same randomized token so our results can be repeatable
 
     RETURNS: Returns a dictionary, so you can do token_dict[<your word] and get the token ID
@@ -53,8 +59,7 @@ def build_token_dict(sentences):
     token_list = (list(range(len(unique_word_set))))
 
     #randomize, I don't want word order to impart any information into the tokens
-    SEED = 2049 # Arbitrarily chosen random seed
-    random.Random(SEED).shuffle(token_list)
+    random.Random(TOKEN_SEED).shuffle(token_list)
     
     return dict(zip(unique_word_set, token_list))
 
@@ -94,7 +99,7 @@ def quick_inspect(tokenized_data):
     Always print the same sentences so team members can compare
     """
 
-    # Same IDs as everyone else on the team? (only holds for SEED = 2049)
+    # Same IDs as everyone else on the team? (only holds for TOKEN_SEED = 2049)
     train = tokenized_data["train"]
     FIRST_CHECK = 0
     MID_CHECK = 42
