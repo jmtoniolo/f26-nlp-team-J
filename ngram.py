@@ -4,6 +4,7 @@ import csv
 import math
 from collections import Counter
 from collections.abc import Iterator
+from typing import Protocol
 
 from main import load_and_tokenize_dat, SOS
 
@@ -25,6 +26,14 @@ def generate_events(sentences: list[list[int]], n: int) -> Iterator[tuple[tuple[
             yield tuple(seq[i - (n - 1): i]), seq[i]
             
             
+class LanguageModel(Protocol):
+    def prob(self, c: tuple[int, ...], w: int) -> float:
+        pass
+    
+    def seen(self, c: tuple[int, ...], w: int) -> float:
+        pass
+
+
 class NGram:
     """
     Count-based n-gram language model with optional add-k smoothing.
@@ -59,10 +68,32 @@ class NGram:
         if den == 0: # unseen context and no smoothing
             return 0.0
         return (self.joint.get((c, w), 0) + self.k) / den
+    
+    def seen(self, c: tuple[int, ...], w: int):
+        """True if this (context, word) pair appeared in the training data"""
+        return (c, w) in self.joint
 
     def n_params(self) -> int:
         """Distinct stored (context, word) pairs: the n-gram's effective parameter count."""
         return len(self.joint)
+    
+    
+class KneserNeyNGram():
+    """Interpolated Kneser-Ney language model (Jurafsky & Martin, App. C, Eq. C.9-C.11)."""
+    def __init__(self, n: int, V: int = VOCAB_SIZE):
+        self.n, self.V = n, V
+        
+    def fit(self, sentences: list[list[str]]) -> None:
+        pass
+    
+    def prob(self, c: tuple[int, ...], w: int) -> float:
+        pass
+    
+    def seen(self, c: tuple[int, ...], w: int) -> bool:
+        pass
+    
+    def n_params(self) -> int:
+        pass
     
     
 def evaluate(model: NGram, event_list: list[tuple[tuple[int, ...], int]]) -> tuple[float, float]:
@@ -72,7 +103,7 @@ def evaluate(model: NGram, event_list: list[tuple[tuple[int, ...], int]]) -> tup
     for c, w in event_list:
         p = model.prob(c, w)
         total += -math.log(p) if p > 0 else math.inf
-        if (c, w) not in model.joint:
+        if not model.seen(c, w):
             unseen += 1
     return total / len(event_list), unseen / len(event_list)
 
