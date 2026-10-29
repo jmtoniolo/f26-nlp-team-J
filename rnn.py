@@ -16,7 +16,6 @@ import torch.nn as nn
 from main import load_and_tokenize_dat, SOS
 
 WEIGHT_SEED = 2049  # initial rnn random weight values
-EMBED_DIM = 200
 HIDDEN_DIM = 200
 NUM_LAYERS = 1
 BATCH_SIZE = 20 # see batchify, parallelizes training 
@@ -24,6 +23,9 @@ SEQ_LEN = 35  # how many time steps we backprop through before cutting the graph
 LR = .2  # regular SGD, no need for that fancy adam thing, stick between 1-20 or 30 for a little recklessly fast
 CLIP = 0.25  # max gradient norm; vanilla RNNs are prone to exploding gradients. With SGD the biggest
              # possible step is LR * CLIP, so lower CLIP if you raise LR
+LR_FACTOR = 0.5  # halve the LR when train ppl stops improving (train, not valid, so it helps memorizing)
+LR_PATIENCE = 1  # epochs without improvement before halving
+MIN_LR = 0.001
 TARGET_LOSS = 0.01  # stop once validation loss (avg nats per token, = ln(valid ppl)) drops below this
 MAX_HOURS = 1.0  # stop before this much training time, whether or not TARGET_LOSS was reached
 
@@ -74,13 +76,14 @@ def detach(hidden):
 class RNNLM(nn.Module):
     """token IDs -> embeddings -> RNN -> scores over the whole vocab for the next token"""
 
-    def __init__(self, vocab_size):
+    def __init__(self, vocab_size, hidden=HIDDEN_DIM, layers=NUM_LAYERS):
         super().__init__()
-        self.embed = nn.Embedding(vocab_size, EMBED_DIM) # Takes entire vocab and learns an embedding in d^EMBED_DIM 
+        # Embedding is as wide as the hidden layer, so a small model is small all the way through
+        self.embed = nn.Embedding(vocab_size, hidden) # Takes entire vocab and learns an embedding in d^hidden
         # Can use nn.RNN or nn.LSTM, everything else stays same
-        # self.rnn = nn.LSTM(EMBED_DIM, HIDDEN_DIM, NUM_LAYERS, batch_first=True)
-        self.rnn = nn.RNN(EMBED_DIM, HIDDEN_DIM, NUM_LAYERS, batch_first=True)
-        self.out = nn.Linear(HIDDEN_DIM, vocab_size)
+        # self.rnn = nn.LSTM(hidden, hidden, layers, batch_first=True)
+        self.rnn = nn.RNN(hidden, hidden, layers, batch_first=True)
+        self.out = nn.Linear(hidden, vocab_size)
 
     def forward(self, x, hidden=None):
         emb = self.embed(x)
@@ -127,6 +130,8 @@ def main():
     parser.add_argument("--target-loss", type=float, default=TARGET_LOSS)
     parser.add_argument("--max-hours", type=float, default=MAX_HOURS)
     parser.add_argument("--lr", type=float, default=LR)
+    parser.add_argument("--hidden", type=int, default=HIDDEN_DIM)
+    parser.add_argument("--layers", type=int, default=NUM_LAYERS)
     args = parser.parse_args()
 
     torch.manual_seed(WEIGHT_SEED) # To make weights always init the same,
@@ -144,8 +149,10 @@ def main():
 
     # MODEL TO DEVICE HERE - do it once
 
-    model = RNNLM(vocab_size).to(device)
+    model = RNNLM(vocab_size, args.hidden, args.layers).to(device)
+    print(f"hidden={args.hidden} layers={args.layers} lr={args.lr}  params={sum(p.numel() for p in model.parameters()):,}")
     optimizer = torch.optim.SGD(model.parameters(), lr=args.lr)
+    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, factor=LR_FACTOR, patience=LR_PATIENCE, min_lr=MIN_LR)
     # Predicting <sos> right after <eos> always p(1) it inflates the accuracy
     train_criterion = nn.CrossEntropyLoss(ignore_index=sos_id)
     eval_criterion = nn.CrossEntropyLoss(ignore_index=sos_id, reduction="sum")
@@ -160,10 +167,13 @@ def main():
         start = time.time()
         print(f"epoch {epoch}")
         train_epoch(model, data["train"], optimizer, train_criterion, vocab_size)
+        train_ppl = perplexity(model, data["train"], eval_criterion, vocab_size, sos_id)  # full pass, so it's comparable to valid
         valid_ppl = perplexity(model, data["valid"], eval_criterion, vocab_size, sos_id)
         valid_loss = math.log(valid_ppl)  # perplexity = e^loss, so loss = ln(perplexity)
         epoch_seconds = time.time() - start
-        print(f"epoch {epoch} done in {epoch_seconds:.0f}s  valid loss {valid_loss:.3f}  valid ppl {valid_ppl:.2f}")
+        print(f"epoch {epoch} done in {epoch_seconds:.0f}s  lr {optimizer.param_groups[0]['lr']:g}  "
+              f"train ppl {train_ppl:.2f}  valid loss {valid_loss:.3f}  valid ppl {valid_ppl:.2f}")
+        scheduler.step(train_ppl)
         if valid_ppl < best_valid:
             best_valid, best_state = valid_ppl, copy.deepcopy(model.state_dict())
 

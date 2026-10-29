@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import csv
 import math
 from collections import Counter
@@ -78,13 +79,19 @@ def evaluate(model: NGram, event_list: list[tuple[tuple[int, ...], int]]) -> tup
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--orders", type=int, nargs="+", default=ORDERS)
+    parser.add_argument("--ks", type=float, nargs="+", default=KS)
+    parser.add_argument("--out", default="ngram_results.csv")
+    args = parser.parse_args()
+
     rows = []
-    for n in ORDERS:
+    for n in args.orders:
         model = NGram(n)
         model.fit(TOKENIZED["train"])
         ev = {s: list(generate_events(TOKENIZED[s], n)) for s in ("train", "valid")}  # test intentionally excluded
 
-        for k in KS:
+        for k in args.ks:
             model.k = k
             tr_ce, _ = evaluate(model, ev["train"])
             va_ce, va_unseen = evaluate(model, ev["valid"])
@@ -92,7 +99,7 @@ def main():
             print(f"n={n} k={k:<5} params={model.n_params():>8} "
                 f"train={tr_ce:.3f} valid={va_ce:.3f} unseen={va_unseen:.3f}")
     
-    with open("ngram_results.csv", "w", newline="") as f:
+    with open(args.out, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=rows[0].keys())
         w.writeheader()
         w.writerows(rows)
