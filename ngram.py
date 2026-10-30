@@ -10,8 +10,8 @@ from main import load_and_tokenize_dat, SOS
 
 TOKENIZED, TOKEN_DICT, _ = load_and_tokenize_dat()
 SOS_ID = TOKEN_DICT[SOS]
-target_ids = [i for i in TOKEN_DICT.values() if i != SOS_ID]  # V-1 predictable tokens (<eos> included)
-VOCAB_SIZE = len(target_ids)
+TARGET_IDS = [i for i in TOKEN_DICT.values() if i != SOS_ID]  # V-1 predictable tokens (<eos> included)
+VOCAB_SIZE = len(TARGET_IDS)
 ORDERS = (1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20)  # This determines how many tokens are looked at, n-1 tokens of context plus the word being predicted
 KS = (0.0, 0.0001, 0.001, 0.01, 0.1, 1.0)  # Smoothing constant k
 
@@ -82,18 +82,58 @@ class KneserNeyNGram():
     """Interpolated Kneser-Ney language model (Jurafsky & Martin, App. C, Eq. C.9-C.11)."""
     def __init__(self, n: int, V: int = VOCAB_SIZE):
         self.n, self.V = n, V
+        self.num: dict[int, Counter] = {}  # num[j][(context, word)] -> c_KN
+        self.den: dict[int, Counter] = {}  # den[j][context] -> sum over words of c_KN
+        self.types: dict[int, Counter] = {}  # types[j][context] -> distinct words with c_KN > 0
+        self.d: dict[int, float] = {}  # d[j] -> discount for order j
         
     def fit(self, sentences: list[list[str]]) -> None:
-        pass
+        """Build count tables for orders 1..n. Replaces any previous fit."""
+        # Highest order: raw counts.
+        self.num = {self.n: Counter(generate_events(sentences, self.n))}
+        
+        # Lower orders: continuation count = number of distinct left-extending words 
+        for j in range(self.n - 1, 0, -1):
+            cont = Counter()
+            for (c, w) in self.num[j + 1]:
+                cont[(c[1:], w)] += 1
+            self.num[j] = cont
+            
+        # Per-order totals, follower type counts, and discounts
+        for j, table in self.num.items():
+            den = Counter()
+            types = Counter()
+            for (c, w), cnt in table.items():
+                den[c] += cnt
+                types[c] += 1
+            self.den[j], self.types[j] = den, types
+            n1 = sum(1 for cnt in table.values() if cnt == 1)
+            n2 = sum(1 for cnt in table.values() if cnt == 2)
+            self.d[j] = n1 / (n1 + 2 * n2) if (n1 + 2 * n2) > 0 else 0.0
     
     def prob(self, c: tuple[int, ...], w: int) -> float:
-        pass
+        """P_KN(w | c), recursing to shorter contexts. An unseen context falls back
+        entirely to the shorter context."""
+        j = len(c) + 1
+        lower = 1.0 / self.V if j == 1 else self.prob(c[1:], w)
+        den = self.den[j].get(c, 0)
+        if den == 0:
+            return lower
+        num = self.num[j].get((c, w), 0)
+        lam = self.d[j] * self.types[j][c] / den
+        return max(num - self.d[j], 0.0) / den + lam * lower
     
     def seen(self, c: tuple[int, ...], w: int) -> bool:
-        pass
+        """True if the highest-order (context, word) pair occurred in training."""
+        return (c, w) in self.num[self.n]
     
     def n_params(self) -> int:
-        pass
+        """Distinct highest-order pairs (same definition as NGram.n_params)."""
+        return len(self.num[self.n])
+    
+    def n_params_total(self) -> int:
+        """Distinct stored entries summed over all orders."""
+        return sum(len(t) for t in self.num.values())
     
     
 def evaluate(model: NGram, event_list: list[tuple[tuple[int, ...], int]]) -> tuple[float, float]:
