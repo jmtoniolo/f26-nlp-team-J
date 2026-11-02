@@ -113,16 +113,21 @@ def train_epoch(model, data, optimizer, criterion, vocab_size):
 @torch.no_grad()
 def perplexity(model, data, criterion, vocab_size, ignore_id):
     """
-    e^(average negative log-likelihood per predicted token).
+    e^(average negative log-likelihood per predicted token), and actual accuracy: the share of
+    tokens where the highest scoring word is the actual next word. PPL may never be close to 1
+    but our most probable word could still be correct.
     """
     model.eval()
     hidden = None
-    total_nll, total_tokens = 0.0, 0
+    total_nll, total_tokens, total_correct = 0.0, 0, 0
     for x, y in chunks(data):
         logits, hidden = model(x, hidden)
         total_nll += criterion(logits.reshape(-1, vocab_size), y.reshape(-1)).item()
-        total_tokens += (y != ignore_id).sum().item()
-    return math.exp(total_nll / total_tokens) # average ce (sum of all ce residuals divided by sample count) taken as exponent of e to get out of log space
+        counted = y != ignore_id
+        total_tokens += counted.sum().item()
+        total_correct += ((logits.argmax(-1) == y) & counted).sum().item()
+    # average ce (sum of all ce residuals divided by sample count) taken as exponent of e to get out of log space
+    return math.exp(total_nll / total_tokens), total_correct / total_tokens
 
 
 def main():
@@ -132,6 +137,7 @@ def main():
     parser.add_argument("--lr", type=float, default=LR)
     parser.add_argument("--hidden", type=int, default=HIDDEN_DIM)
     parser.add_argument("--layers", type=int, default=NUM_LAYERS)
+    parser.add_argument("--save", help="path prefix, writes <prefix>_final.pt and <prefix>_best.pt (best valid) weights")
     args = parser.parse_args()
 
     torch.manual_seed(WEIGHT_SEED) # To make weights always init the same,
@@ -167,12 +173,13 @@ def main():
         start = time.time()
         print(f"epoch {epoch}")
         train_epoch(model, data["train"], optimizer, train_criterion, vocab_size)
-        train_ppl = perplexity(model, data["train"], eval_criterion, vocab_size, sos_id)  # full pass, so it's comparable to valid
-        valid_ppl = perplexity(model, data["valid"], eval_criterion, vocab_size, sos_id)
+        train_ppl, train_acc = perplexity(model, data["train"], eval_criterion, vocab_size, sos_id)  # full pass, so it's comparable to valid
+        valid_ppl, valid_acc = perplexity(model, data["valid"], eval_criterion, vocab_size, sos_id)
         valid_loss = math.log(valid_ppl)  # perplexity = e^loss, so loss = ln(perplexity)
         epoch_seconds = time.time() - start
         print(f"epoch {epoch} done in {epoch_seconds:.0f}s  lr {optimizer.param_groups[0]['lr']:g}  "
-              f"train ppl {train_ppl:.2f}  valid loss {valid_loss:.3f}  valid ppl {valid_ppl:.2f}")
+              f"train ppl {train_ppl:.2f}  valid loss {valid_loss:.3f}  valid ppl {valid_ppl:.2f}  "
+              f"train acc {train_acc:.4%}  valid acc {valid_acc:.4%}")
         scheduler.step(train_ppl)
         if valid_ppl < best_valid:
             best_valid, best_state = valid_ppl, copy.deepcopy(model.state_dict())
@@ -187,9 +194,12 @@ def main():
             print(f"stopping: another epoch would exceed {args.max_hours}h ({elapsed / 3600:.2f}h used)")
             break
 
+    if args.save:
+        torch.save(model.state_dict(), f"{args.save}_final.pt")  # end of training, the most memorized
+        torch.save(best_state, f"{args.save}_best.pt")
     model.load_state_dict(best_state)
-    test_ppl = perplexity(model, data["test"], eval_criterion, vocab_size, sos_id)
-    print(f"best valid ppl {best_valid:.2f}  test ppl {test_ppl:.2f}")
+    test_ppl, test_acc = perplexity(model, data["test"], eval_criterion, vocab_size, sos_id)
+    print(f"best valid ppl {best_valid:.2f}  test ppl {test_ppl:.2f}  test acc {test_acc:.4%}")
 
 
 if __name__ == "__main__":
