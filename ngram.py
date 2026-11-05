@@ -27,11 +27,11 @@ def generate_events(sentences: list[list[int]], n: int) -> Iterator[tuple[tuple[
             
             
 class LanguageModel(Protocol):
-    def prob(self, c: tuple[int, ...], w: int) -> float:
-        pass
+    def prob(self, c: tuple[int, ...], w: int) -> float: ...
     
-    def seen(self, c: tuple[int, ...], w: int) -> float:
-        pass
+    def seen(self, c: tuple[int, ...], w: int) -> float: ...
+    
+    def n_params(self) -> int: ...
 
 
 class NGram:
@@ -82,12 +82,12 @@ class KneserNeyNGram():
     """Interpolated Kneser-Ney language model (Jurafsky & Martin, App. C, Eq. C.9-C.11)."""
     def __init__(self, n: int, V: int = VOCAB_SIZE):
         self.n, self.V = n, V
-        self.num: dict[int, Counter] = {}  # num[j][(context, word)] -> c_KN
-        self.den: dict[int, Counter] = {}  # den[j][context] -> sum over words of c_KN
+        self.num: dict[int, Counter] = {}    # num[j][(context, word)] -> c_KN
+        self.den: dict[int, Counter] = {}    # den[j][context] -> sum over words of c_KN
         self.types: dict[int, Counter] = {}  # types[j][context] -> distinct words with c_KN > 0
-        self.d: dict[int, float] = {}  # d[j] -> discount for order j
+        self.d: dict[int, float] = {}        # d[j] -> discount for order j
         
-    def fit(self, sentences: list[list[str]]) -> None:
+    def fit(self, sentences: list[list[int]]) -> None:
         """Build count tables for orders 1..n. Replaces any previous fit."""
         # Highest order: raw counts.
         self.num = {self.n: Counter(generate_events(sentences, self.n))}
@@ -112,16 +112,19 @@ class KneserNeyNGram():
             self.d[j] = n1 / (n1 + 2 * n2) if (n1 + 2 * n2) > 0 else 0.0
     
     def prob(self, c: tuple[int, ...], w: int) -> float:
-        """P_KN(w | c), recursing to shorter contexts. An unseen context falls back
-        entirely to the shorter context."""
-        j = len(c) + 1
-        lower = 1.0 / self.V if j == 1 else self.prob(c[1:], w)
-        den = self.den[j].get(c, 0)
-        if den == 0:
-            return lower
-        num = self.num[j].get((c, w), 0)
-        lam = self.d[j] * self.types[j][c] / den
-        return max(num - self.d[j], 0.0) / den + lam * lower
+        """P_KN(w | c). Built bottom-up from the uniform distribution through orders 1..len(c)+1. An unseen context at some order passes the lower-order estimate through unchanged."""
+        L = len(c)
+        p = 1.0 / self.V
+        for j in range(1, L + 2):
+            ctx = c[L - (j - 1):]  # last j-1 tokens of the context
+            den = self.den[j].get(ctx, 0)
+            if den == 0:
+                continue
+            d = self.d[j]
+            num = self.num[j].get((ctx, w), 0)
+            lam = d * self.types[j][ctx] / den
+            p = max(num - d, 0.0) / den + lam * p
+        return p
     
     def seen(self, c: tuple[int, ...], w: int) -> bool:
         """True if the highest-order (context, word) pair occurred in training."""
@@ -148,28 +151,72 @@ def evaluate(model: NGram, event_list: list[tuple[tuple[int, ...], int]]) -> tup
     return total / len(event_list), unseen / len(event_list)
 
 
+def make_row(
+    label: str,
+    n: int,
+    k: float | None,
+    model: NGram, ev: dict[str, list[tuple[tuple[int, ...], int]]]
+):
+    """Evaluate one fitted model on train and valid, returning a dict of results for CSV output."""
+    tr_ce, _ = evaluate(model, ev["train"])
+    va_ce, va_unseen = evaluate(model, ev["valid"])
+    row = dict(
+        model=label,
+        n=n,
+        k=k,
+        params=model.n_params(),
+        train_ce=tr_ce,
+        valid_ce=va_ce,
+        valid_unseen=va_unseen
+    )
+    k_str = "-" if k is None else str(k)
+    print(f"{label:<6} n={n:<2} k={k_str:<7} params={row['params']:>8} "
+          f"train={tr_ce:.3f} valid={va_ce:.3f} unseen={va_unseen:.3f}")
+    return row
+
+
+def build(row: dict) -> LanguageModel:
+    """Re-create (unfitted) the model described by a results row."""
+    if row["model"] == "kn":
+        return KneserNeyNGram(row["n"])
+    return NGram(row["n"], row["k"])
+
+
+def best_of(rows: list[dict]) -> dict:
+    return min((r for r in rows if math.isfinite(r["valid_ce"])), key=lambda r: r["valid_ce"])
+
+
 def main():
     rows = []
     for n in ORDERS:
-        model = NGram(n)
-        model.fit(TOKENIZED["train"])
         ev = {s: list(generate_events(TOKENIZED[s], n)) for s in ("train", "valid")}  # test intentionally excluded
 
+        # Add-k: fit once, sweep k without refitting.
+        addk = NGram(n)
+        addk.fit(TOKENIZED["train"])
         for k in KS:
-            model.k = k
-            tr_ce, _ = evaluate(model, ev["train"])
-            va_ce, va_unseen = evaluate(model, ev["valid"])
-            rows.append(dict(n=n, k=k, params=model.n_params(), train_ce=tr_ce, valid_ce=va_ce, valid_unseen=va_unseen))
-            print(f"n={n} k={k:<5} params={model.n_params():>8} "
-                f"train={tr_ce:.3f} valid={va_ce:.3f} unseen={va_unseen:.3f}")
-    
+            addk.k = k
+            rows.append(make_row("add-k", n, k, addk, ev))
+
+        # Kneser-Ney: no hyperparameter to sweep.
+        kn = KneserNeyNGram(n)
+        kn.fit(TOKENIZED["train"])
+        rows.append(make_row("kn", n, None, kn, ev))
+
     with open("ngram_results.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=rows[0].keys())
         w.writeheader()
         w.writerows(rows)
-        
-    best = min((r for r in rows if math.isfinite(r["valid_ce"])), key=lambda r: r["valid_ce"])
-    final = NGram(best["n"], best["k"]); final.fit(TOKENIZED["train"])
+
+    # Per-family winners on validation, for comparison.
+    for label in ("add-k", "kn"):
+        b = best_of([r for r in rows if r["model"] == label])
+        print(f"best {label:<5}", b)
+
+    # Overall winner is chosen on validation only; test is evaluated once, for that model.
+    best = best_of(rows)
+    final = build(best)
+    final.fit(TOKENIZED["train"])
     test_ce, _ = evaluate(final, list(generate_events(TOKENIZED["test"], best["n"])))
     print("best config", best, "test CE", test_ce, "test ppl", math.exp(test_ce))
     
