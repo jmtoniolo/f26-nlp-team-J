@@ -17,8 +17,12 @@ ORDERS = (1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20)  # This determines how many token
 KS = (0.0, 0.0001, 0.001, 0.01, 0.1, 1.0)  # Smoothing constant k
 
 
-def generate_events(sentences: list[list[int]], n: int) -> Iterator[tuple[tuple[int, ...], int]]:
-    """Generate (context, target) training/evaluation events for an n-gram model. The loader already puts one <sos> at the start of each sentence, so only n-2 extra pads are needed."""
+def generate_events(sentences: list[list[int]], n: int, cross_sentences: bool = False) -> Iterator[tuple[tuple[int, ...], int]]:
+    """Generate (context, target) training/evaluation events for an n-gram model. The loader already puts one <sos> at the start of each sentence, so only n-2 extra pads are needed.
+    cross_sentences reads the split as one long stream (like rnn.py's batchify), so context runs across sentence boundaries.
+    <sos> is never a target, same as rnn.py's ignore_index."""
+    if cross_sentences:
+        sentences = [[tok for sent in sentences for tok in sent]]
     pad = [SOS_ID] * max(n - 2, 0)
     first = max(n - 1, 1)  # index of first predicted token in the padded sequence
     for sent in sentences:
@@ -57,9 +61,9 @@ class NGram:
         self.ctx: Counter[tuple[int, ...]] = Counter()    # count(context)
         self.joint = Counter()  # count(context, word)
 
-    def fit(self, sentences: list[list[int]]) -> None:
+    def fit(self, sentences: list[list[int]], cross_sentences: bool = False) -> None:
         """Accumulate context and (context, word) counts from tokenized sentences."""
-        for c, w in generate_events(sentences, self.n):
+        for c, w in generate_events(sentences, self.n, cross_sentences):
             self.ctx[c] += 1
             self.joint[(c, w)] += 1
 
