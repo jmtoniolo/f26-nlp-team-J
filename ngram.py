@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import math
 from collections import Counter
 from collections.abc import Iterator
@@ -176,7 +177,7 @@ def make_row(
 
 def build(row: dict) -> LanguageModel:
     """Re-create (unfitted) the model described by a results row."""
-    if row["model"] == "kn":
+    if row["model"] == "kneser-ney":
         return KneserNeyNGram(row["n"])
     return NGram(row["n"], row["k"])
 
@@ -186,28 +187,25 @@ def best_of(rows: list[dict]) -> dict:
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--smoothed", action="store_true",
+                        help="use interpolated Kneser-Ney (default: unsmoothed MLE)")
+    args = parser.parse_args()
+    label = "kneser-ney" if args.smoothed else "ngram"
+    print(f"Evaluating {label} models on train and valid sets...")
+
     rows = []
     for n in ORDERS:
         ev = {s: list(generate_events(TOKENIZED[s], n)) for s in ("train", "valid")}  # test intentionally excluded
 
-        # Add-k: fit once, sweep k without refitting.
-        addk = NGram(n)
-        addk.fit(TOKENIZED["train"])
-        for k in KS:
-            addk.k = k
-            rows.append(make_row("add-k", n, k, addk, ev))
+        if args.smoothed:
+            model, k = KneserNeyNGram(n), None
+        else:
+            model, k = NGram(n, k=0.0), 0.0
+        model.fit(TOKENIZED["train"])
+        rows.append(make_row(label, n, k, model, ev))
 
-        # Kneser-Ney: no hyperparameter to sweep.
-        kn = KneserNeyNGram(n)
-        kn.fit(TOKENIZED["train"])
-        rows.append(make_row("kn", n, None, kn, ev))
-
-    # Per-family winners on validation, for comparison.
-    for label in ("add-k", "kn"):
-        b = best_of([r for r in rows if r["model"] == label])
-        print(f"best {label:<5}", b)
-
-    # Overall winner is chosen on validation only; test is evaluated once, for that model.
+    # Winner is chosen on validation only; test is evaluated once, for that model.
     best = best_of(rows)
     final = build(best)
     final.fit(TOKENIZED["train"])
