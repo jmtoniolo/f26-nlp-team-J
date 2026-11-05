@@ -28,7 +28,8 @@ def generate_events(sentences: list[list[int]], n: int, cross_sentences: bool = 
     for sent in sentences:
         seq = pad + sent
         for i in range(first, len(seq)):
-            yield tuple(seq[i - (n - 1): i]), seq[i]
+            if seq[i] != SOS_ID:
+                yield tuple(seq[i - (n - 1): i]), seq[i]
             
             
 class LanguageModel(Protocol):
