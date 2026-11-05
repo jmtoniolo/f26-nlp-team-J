@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import math
 from collections import Counter
 from collections.abc import Iterator
@@ -190,24 +191,34 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--smoothed", action="store_true",
                         help="use interpolated Kneser-Ney (default: unsmoothed MLE)")
+    parser.add_argument("--orders", type=int, nargs="+", default=ORDERS)
+    parser.add_argument("--ks", type=float, nargs="+", default=KS)
+    parser.add_argument("--out", default="ngram_results.csv")
     args = parser.parse_args()
     label = "kneser-ney" if args.smoothed else "ngram"
     print(f"Evaluating {label} models on train and valid sets...")
 
     rows = []
-    for n in ORDERS:
+    for n in args.orders:
+        model = NGram(n)
+        model.fit(TOKENIZED["train"])
         ev = {s: list(generate_events(TOKENIZED[s], n)) for s in ("train", "valid")}  # test intentionally excluded
 
-        if args.smoothed:
-            model, k = KneserNeyNGram(n), None
-        else:
-            model, k = NGram(n, k=0.0), 0.0
-        model.fit(TOKENIZED["train"])
-        rows.append(make_row(label, n, k, model, ev))
+        for k in args.ks:
+            model.k = k
+            tr_ce, _ = evaluate(model, ev["train"])
+            va_ce, va_unseen = evaluate(model, ev["valid"])
+            rows.append(dict(n=n, k=k, params=model.n_params(), train_ce=tr_ce, valid_ce=va_ce, valid_unseen=va_unseen))
+            print(f"n={n} k={k:<5} params={model.n_params():>8} "
+                f"train={tr_ce:.3f} valid={va_ce:.3f} unseen={va_unseen:.3f}")
+            
+    with open(args.out, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=rows[0].keys())
+        w.writeheader()
+        w.writerows(rows)
 
-    # Winner is chosen on validation only; test is evaluated once, for that model.
-    best = best_of(rows)
-    final = build(best)
+    best = min((r for r in rows if math.isfinite(r["valid_ce"])), key=lambda r: r["valid_ce"])
+    final = NGram(best["n"], best["k"])
     final.fit(TOKENIZED["train"])
     test_ce, _ = evaluate(final, list(generate_events(TOKENIZED["test"], best["n"])))
     print("best config", best, "test CE", test_ce, "test ppl", math.exp(test_ce))
