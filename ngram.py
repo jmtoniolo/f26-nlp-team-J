@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import csv
 import math
 from collections import Counter
 from collections.abc import Iterator
@@ -29,7 +28,7 @@ def generate_events(sentences: list[list[int]], n: int) -> Iterator[tuple[tuple[
 class LanguageModel(Protocol):
     def prob(self, c: tuple[int, ...], w: int) -> float: ...
     
-    def seen(self, c: tuple[int, ...], w: int) -> float: ...
+    def seen(self, c: tuple[int, ...], w: int) -> bool: ...
     
     def n_params(self) -> int: ...
 
@@ -69,7 +68,7 @@ class NGram:
             return 0.0
         return (self.joint.get((c, w), 0) + self.k) / den
     
-    def seen(self, c: tuple[int, ...], w: int):
+    def seen(self, c: tuple[int, ...], w: int) -> bool:
         """True if this (context, word) pair appeared in the training data"""
         return (c, w) in self.joint
 
@@ -139,7 +138,7 @@ class KneserNeyNGram():
         return sum(len(t) for t in self.num.values())
     
     
-def evaluate(model: NGram, event_list: list[tuple[tuple[int, ...], int]]) -> tuple[float, float]:
+def evaluate(model: LanguageModel, event_list: list[tuple[tuple[int, ...], int]]) -> tuple[float, float]:
     """Mean NLL in nats per predicted token, and fraction of (context, word) events unseen in training.
     exp() of the first value is perplexity; it's directly comparable to log(valid_ppl) in the RNN script."""
     total, unseen = 0.0, 0
@@ -155,7 +154,7 @@ def make_row(
     label: str,
     n: int,
     k: float | None,
-    model: NGram, ev: dict[str, list[tuple[tuple[int, ...], int]]]
+    model: LanguageModel, ev: dict[str, list[tuple[tuple[int, ...], int]]]
 ):
     """Evaluate one fitted model on train and valid, returning a dict of results for CSV output."""
     tr_ce, _ = evaluate(model, ev["train"])
@@ -202,11 +201,6 @@ def main():
         kn = KneserNeyNGram(n)
         kn.fit(TOKENIZED["train"])
         rows.append(make_row("kn", n, None, kn, ev))
-
-    with open("ngram_results.csv", "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=rows[0].keys())
-        w.writeheader()
-        w.writerows(rows)
 
     # Per-family winners on validation, for comparison.
     for label in ("add-k", "kn"):
