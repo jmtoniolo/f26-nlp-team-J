@@ -217,6 +217,7 @@ def main():
             model = NGram(n)
             model.fit(TOKENIZED["train"])
             for k in ks:
+                model.k = k
                 rows.append(make_row(label, n, k, model, ev))
             
     with open(args.out, "w", newline="") as f:
