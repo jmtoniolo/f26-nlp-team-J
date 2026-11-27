@@ -148,6 +148,8 @@ class KneserNeyNGram():
 def evaluate(model: LanguageModel, event_list: list[tuple[tuple[int, ...], int]]) -> tuple[float, float]:
     """Mean NLL in nats per predicted token, and fraction of (context, word) events unseen in training.
     exp() of the first value is perplexity; it's directly comparable to log(valid_ppl) in the RNN script."""
+    if not event_list:
+        return math.nan, math.nan
     total, unseen = 0.0, 0
     for c, w in event_list:
         p = model.prob(c, w)
@@ -188,8 +190,9 @@ def build(row: dict) -> LanguageModel:
     return NGram(row["n"], row["k"])
 
 
-def best_of(rows: list[dict]) -> dict:
-    return min((r for r in rows if math.isfinite(r["valid_ce"])), key=lambda r: r["valid_ce"])
+def best_of(rows: list[dict]) -> dict | None:
+    finite = [r for r in rows if math.isfinite(r["valid_ce"])]
+    return min(finite, key=lambda r: r["valid_ce"]) if finite else None
 
 
 def main():
@@ -228,6 +231,9 @@ def main():
         w.writerows(rows)
 
     best = best_of(rows)
+    if best is None:
+        print("No configuration had a finite valid CE; skipping the test-set evaluation.")
+        return
     final = build(best)
     final.fit(TOKENIZED["train"], cs)
     test_ce, _ = evaluate(final, list(generate_events(TOKENIZED["test"], best["n"], cs)))
