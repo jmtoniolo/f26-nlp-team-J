@@ -93,10 +93,10 @@ class KneserNeyNGram():
         self.types: dict[int, Counter] = {}  # types[j][context] -> distinct words with c_KN > 0
         self.d: dict[int, float] = {}        # d[j] -> discount for order j
         
-    def fit(self, sentences: list[list[int]]) -> None:
+    def fit(self, sentences: list[list[int]], cross_sentences: bool = False) -> None:
         """Build count tables for orders 1..n. Replaces any previous fit."""
         # Highest order: raw counts.
-        self.num = {self.n: Counter(generate_events(sentences, self.n))}
+        self.num = {self.n: Counter(generate_events(sentences, self.n, cross_sentences))}
         
         # Lower orders: continuation count = number of distinct left-extending words 
         for j in range(self.n - 1, 0, -1):
@@ -198,24 +198,26 @@ def main():
     parser.add_argument("--orders", type=int, nargs="+", default=ORDERS)
     parser.add_argument("--ks", type=float, nargs="+", default=None, help="add-k constants to sweep (only valid with --model ngram)")
     parser.add_argument("--out", default="ngram_results.csv")
+    parser.add_argument("--cross-sentences", action="store_true", help="read each split as one continuous stream (like rnn.py's batchify)")
     args = parser.parse_args()
     if args.model == "kneser-ney" and args.ks is not None:
         parser.error("--ks cannot be used with --model=kneser-ney: Kneser-Ney has no k")
     ks = args.ks if args.ks is not None else KS
+    cs = args.cross_sentences
 
     label = args.model
     print(f"Evaluating {label} models on train and valid sets...")
 
     rows = []
     for n in args.orders:
-        ev = {s: list(generate_events(TOKENIZED[s], n)) for s in ("train", "valid")}
+        ev = {s: list(generate_events(TOKENIZED[s], n, cs)) for s in ("train", "valid")}
         if args.model == "kneser-ney":
             model = KneserNeyNGram(n)
-            model.fit(TOKENIZED["train"])
+            model.fit(TOKENIZED["train"], cs)
             rows.append(make_row(label, n, None, model, ev))
         else:
             model = NGram(n)
-            model.fit(TOKENIZED["train"])
+            model.fit(TOKENIZED["train"], cs)
             for k in ks:
                 model.k = k
                 rows.append(make_row(label, n, k, model, ev))
@@ -227,8 +229,8 @@ def main():
 
     best = best_of(rows)
     final = build(best)
-    final.fit(TOKENIZED["train"])
-    test_ce, _ = evaluate(final, list(generate_events(TOKENIZED["test"], best["n"])))
+    final.fit(TOKENIZED["train"], cs)
+    test_ce, _ = evaluate(final, list(generate_events(TOKENIZED["test"], best["n"], cs)))
     print("best config", best, "test CE", test_ce, "test ppl", math.exp(test_ce))
     
 
