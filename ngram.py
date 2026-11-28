@@ -93,10 +93,10 @@ class KneserNeyNGram():
         self.types: dict[int, Counter] = {}  # types[j][context] -> distinct words with c_KN > 0
         self.d: dict[int, float] = {}        # d[j] -> discount for order j
         
-    def fit(self, sentences: list[list[int]]) -> None:
+    def fit(self, sentences: list[list[int]], cross_sentences: bool = False) -> None:
         """Build count tables for orders 1..n. Replaces any previous fit."""
         # Highest order: raw counts.
-        self.num = {self.n: Counter(generate_events(sentences, self.n))}
+        self.num = {self.n: Counter(generate_events(sentences, self.n, cross_sentences))}
         
         # Lower orders: continuation count = number of distinct left-extending words 
         for j in range(self.n - 1, 0, -1):
@@ -148,6 +148,8 @@ class KneserNeyNGram():
 def evaluate(model: LanguageModel, event_list: list[tuple[tuple[int, ...], int]]) -> tuple[float, float]:
     """Mean NLL in nats per predicted token, and fraction of (context, word) events unseen in training.
     exp() of the first value is perplexity; it's directly comparable to log(valid_ppl) in the RNN script."""
+    if not event_list:
+        return math.nan, math.nan
     total, unseen = 0.0, 0
     for c, w in event_list:
         p = model.prob(c, w)
@@ -188,8 +190,9 @@ def build(row: dict) -> LanguageModel:
     return NGram(row["n"], row["k"])
 
 
-def best_of(rows: list[dict]) -> dict:
-    return min((r for r in rows if math.isfinite(r["valid_ce"])), key=lambda r: r["valid_ce"])
+def best_of(rows: list[dict]) -> dict | None:
+    finite = [r for r in rows if math.isfinite(r["valid_ce"])]
+    return min(finite, key=lambda r: r["valid_ce"]) if finite else None
 
 
 def main():
@@ -198,24 +201,26 @@ def main():
     parser.add_argument("--orders", type=int, nargs="+", default=ORDERS)
     parser.add_argument("--ks", type=float, nargs="+", default=None, help="add-k constants to sweep (only valid with --model ngram)")
     parser.add_argument("--out", default="ngram_results.csv")
+    parser.add_argument("--cross-sentences", action="store_true", help="read each split as one continuous stream (like rnn.py's batchify)")
     args = parser.parse_args()
     if args.model == "kneser-ney" and args.ks is not None:
         parser.error("--ks cannot be used with --model=kneser-ney: Kneser-Ney has no k")
     ks = args.ks if args.ks is not None else KS
+    cs = args.cross_sentences
 
     label = args.model
     print(f"Evaluating {label} models on train and valid sets...")
 
     rows = []
     for n in args.orders:
-        ev = {s: list(generate_events(TOKENIZED[s], n)) for s in ("train", "valid")}
+        ev = {s: list(generate_events(TOKENIZED[s], n, cs)) for s in ("train", "valid")}
         if args.model == "kneser-ney":
             model = KneserNeyNGram(n)
-            model.fit(TOKENIZED["train"])
+            model.fit(TOKENIZED["train"], cs)
             rows.append(make_row(label, n, None, model, ev))
         else:
             model = NGram(n)
-            model.fit(TOKENIZED["train"])
+            model.fit(TOKENIZED["train"], cs)
             for k in ks:
                 model.k = k
                 rows.append(make_row(label, n, k, model, ev))
@@ -226,9 +231,12 @@ def main():
         w.writerows(rows)
 
     best = best_of(rows)
+    if best is None:
+        print("No configuration had a finite valid CE; skipping the test-set evaluation.")
+        return
     final = build(best)
-    final.fit(TOKENIZED["train"])
-    test_ce, _ = evaluate(final, list(generate_events(TOKENIZED["test"], best["n"])))
+    final.fit(TOKENIZED["train"], cs)
+    test_ce, _ = evaluate(final, list(generate_events(TOKENIZED["test"], best["n"], cs)))
     print("best config", best, "test CE", test_ce, "test ppl", math.exp(test_ce))
     
 
