@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
 # Logs saved to results/three/<name>.log
 # Just ./run_three.sh
+set -euo pipefail  # stop on the first failure; pipefail so `| tee` doesn't hide a crash
 cd "$(dirname "$0")"
-source .venv/bin/activate
+if [ -f .venv/Scripts/activate ]; then source .venv/Scripts/activate; else source .venv/bin/activate; fi
 mkdir -p results/three
 
 # N-GRAM
-# n-gram, k=0 is unsmoothed (memorizes, unseen n-grams give infinite valid ppl), k=0.01 is add-k smoothed
-python3 -u ngram.py --orders 1 --ks 0 0.01 --out results/three/ngram_n1.csv | tee results/three/ngram_n1.log
-python3 -u ngram.py --orders 3 --ks 0 0.01 --out results/three/ngram_n3.csv | tee results/three/ngram_n3.log
-python3 -u ngram.py --orders 6 --ks 0 0.01 --out results/three/ngram_n6.csv | tee results/three/ngram_n6.log
-# for shattering the data
+# k=0 is unsmoothed (memorizes, unseen n-grams give infinite valid ppl), k=0.01 is add-k smoothed
+for n in 1 3 6; do
+    python3 -u ngram.py --model ngram --orders "$n" --ks 0 0.01 --cross-sentences \
+        --out "results/three/ngram_n${n}.csv" | tee "results/three/ngram_n${n}.log"
+done
+
+# SHATTERING THE DATA
+# One huge order, unsmoothed: every context is unique, so train ppl = 1 and the VC bound is printed
 python3 -u shatter_ngram.py --n 1000 | tee results/three/shatter_ngram_n1000.log
 
 # RNN
