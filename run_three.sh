@@ -19,8 +19,8 @@ python3 -u shatter_ngram.py --n 1000 | tee results/three/shatter_ngram_n1000.log
 
 # RNN
 # Max hours set to ensure my EC2 instance isn't overbilled
-python3 -u rnn.py --hidden 12   --layers 2 --lr 2.5 --max-hours 2  --save results/three/rnn_12x2 | tee results/three/rnn_12x2.log
-python3 -u rnn.py --hidden 384  --layers 2 --lr 2.5 --max-hours 4  --save results/three/rnn_384x2 | tee results/three/rnn_384x2.log
-python3 -u rnn.py --hidden 2048 --layers 2 --lr 2.5 --max-hours 12 --save results/three/rnn_2048x2 | tee results/three/rnn_2048x2.log
+python3 -u rnn.py --hidden 12   --layers 2 --lr 2.5 --max-hours 2  --save results/three/rnn_12x2   | tee results/three/rnn_12x2.log
+python3 -u rnn.py --hidden 384  --layers 2 --lr 2.5 --max-hours 4  --save results/three/rnn_384x2  | tee results/three/rnn_384x2.log
+python3 -u rnn.py --hidden 2048 --layers 2 --lr 2.5 --max-hours 8  --save results/three/rnn_2048x2 | tee results/three/rnn_2048x2.log
 
-sudo shutdown -h +5  # This is to stop my EC2 instance once all training is done. 
+# sudo shutdown -h +5  # This is to stop my EC2 instance once all training is done. 

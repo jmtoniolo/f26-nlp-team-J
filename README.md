@@ -14,7 +14,7 @@ Word-level language models on the Penn Treebank (PTB) corpus, compared by cross-
 ├── ngram.py             # N-gram models + order/smoothing sweep
 ├── shatter_ngram.py     # Memorization ("shattering") demo at one very high order
 ├── rnn.py               # RNN language model
-├── run_three.sh         # Runs the n-gram experiments (bash)
+├── run_three.sh         # Runs every experiment in the report (bash)
 ├── data/                # Not tracked; PTB files are downloaded here automatically
 ├── results/             # Not tracked; logs and CSVs land here
 └── requirements.txt     # Project dependencies
@@ -53,7 +53,7 @@ It prints `All data checks passed` on success and raises an assertion error on a
 
 ### `ngram.py`
 
-Fits n-gram models on the train split, evaluates on train and valid, writes a CSV, then evaluates the best config (lowest finite valid cross-entropy) on test.
+Fits n-gram models on the train split, evaluates on train and valid, writes a CSV, then evaluates the best config (lowest finite validation cross-entropy) on test.
 
 ```bash
 python -u ngram.py --model ngram --orders 1 3 6 --ks 0 0.01 --cross-sentences --out results/ngram.csv
@@ -68,7 +68,7 @@ python -u ngram.py --model kneser-ney --orders 1 3 6 --cross-sentences --out res
 | `--cross-sentences` | Read each split as one continuous stream, matching `rnn.py`'s batchify |
 | `--out` | CSV path (default: `ngram_results.csv`) |
 
-Output columns: `model, n, k, params, train_ce, valid_ce, valid_unseen`. Cross-entropy is in nats per token; `exp()` gives perplexity. `k=0` is unsmoothed, so unseen n-grams give infinite valid perplexity. If no config has a finite valid CE, the test step is skipped.
+Output columns: `model, n, k, params, train_ce, valid_ce, valid_unseen`. Cross-entropy is in nats per token; `exp()` gives perplexity. `k=0` is unsmoothed, so unseen n-grams give infinite validation perplexity. If no config has a finite validation CE, the test step is skipped.
 
 ### `shatter_ngram.py`
 
@@ -82,7 +82,20 @@ Memory-heavy: each context is an (n-1)-token tuple, so RAM grows with n times th
 
 ### `rnn.py`
 
-TODO: document usage, flags, and outputs.
+Trains an RNN language model on the train split, keeps the epoch with the best validation perplexity, then evaluates it on test once at the end.
+
+```bash
+python -u rnn.py --hidden 384 --layers 2 --lr 2.5 --max-hours 4 --save results/rnn_384x2
+```
+
+| Flag | Meaning |
+|---|---|
+| `--hidden` | Hidden dimension size, also used as the embedding size (default: 200) |
+| `--layers` | Number of RNN layers (default: 1) |
+| `--lr` | Starting SGD learning rate. The learning rate is halved when train perplexity stops improving (default: 0.2) |
+| `--target-loss` | Stop once valididation loss drops below this (default: 0.01) |
+| `--max-hours` | Estimated epoch time is the time of the last epoch. If the next epoch's estimated time would exceed the max hours we do not proceed. (default: 1.0) |
+| `--save` | Saves models to disc. We save the final epoch model and the best epoch model (using validaiton ppl) as `<prefix>_final.pt` and `<prefix>_best.pt` respectively |
 
 ### Run scripts
 
@@ -91,5 +104,3 @@ TODO: document usage, flags, and outputs.
 ```bash
 ./run_three.sh
 ```
-
-TODO: Document the RNN runs in `run_three.sh`.
